@@ -45,23 +45,24 @@ MAX_FILE_SIZE=10485760 # 可选，默认 10MB
 ## 本地开发
 
 ```bash
-bun install
-bun run dev
+pnpm install
+pnpm dev
 ```
 
 常用命令：
 
-- `bun run build`：构建生产版本
-- `bun run preview`：预览构建产物
-- `bun run test`：运行内置测试
-- `bun run check`：运行 React Router 类型生成和 TypeScript 检查
-- `bun run verify`：串联测试、类型检查和构建
+- `pnpm build`：构建生产版本
+- `pnpm preview`：预览构建产物
+- `pnpm test`：运行内置测试（Node 原生 `node --test`）
+- `pnpm check`：运行 React Router 类型生成和 TypeScript 检查
+- `pnpm verify`：串联测试、类型检查和构建
+- `DEMO_MODE=1 pnpm dev`：启动本地内存演示模式（无需 R2 凭据）
 
 ## 部署步骤
 
 1. 先按上面的“逐项获取步骤”准备好环境变量。
 2. 在 Vercel 项目中设置环境变量后触发一次重新部署。
-3. Vercel 会基于 `bun.lock` 和 React Router preset 自动构建。
+3. Vercel 会基于 `pnpm-lock.yaml` 和 React Router preset 自动构建。
 4. 部署完成后访问 `/login`，使用 `ADMIN_PASSWORD` 登录。
 
 ## Vercel 配置说明
@@ -72,10 +73,10 @@ bun run dev
 
 ## 功能概览
 
-- 上传页支持拖拽、文件选择和粘贴图片
+- 上传页支持拖拽、文件选择和粘贴图片，同时支持 MP4 / WebM 视频原样上传
 - 支持随机文件名和浏览器侧 WebP 压缩预览
-- 图库页支持网格/列表切换、分页、批量删除
-- 未登录访问上传页或图库页会自动跳转到登录页
+- 图库页支持网格/列表切换、列数与每页条数调节、分页/全量读取、批量删除
+- 支持浅色 / 深色单色主题切换，未登录访问上传页或图库页会自动跳转到登录页
 
 ## 手动验收建议
 

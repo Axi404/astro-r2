@@ -6,10 +6,27 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ToastManager } from './Toast';
-import { useToast } from '../hooks/useToast';
 
-interface UploadedImage {
+import {
+  canCompressImage,
+  formatFileSize,
+  getEmbedSnippet,
+  isSupportedUploadFile,
+  isVideoAsset,
+  UPLOAD_ACCEPT_ATTRIBUTE,
+} from '~/lib/media';
+import { useToast } from '../hooks/useToast';
+import {
+  CloseIcon,
+  CodeIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  UploadIcon,
+  VideoIcon,
+} from './Icons';
+import { ToastManager } from './Toast';
+
+interface UploadedMedia {
   key: string;
   url: string;
   size: number;
@@ -19,16 +36,17 @@ interface UploadedImage {
 
 interface UploadResponse {
   success: boolean;
-  data?: UploadedImage;
+  data?: UploadedMedia;
   error?: string;
   details?: string;
 }
 
-interface PreviewImage {
+interface PreviewMedia {
   id: string;
   file: File;
   preview: string;
   originalSize: number;
+  isVideo: boolean;
   compressedSize?: number;
   compressedPreview?: string;
   compressedFile?: File;
@@ -38,18 +56,10 @@ interface PreviewImage {
 const PREVIEW_CONCURRENCY = 2;
 const UPLOAD_CONCURRENCY = 3;
 
-function canCompress(file: File): boolean {
-  return (
-    file.type.startsWith('image/') &&
-    file.type !== 'image/svg+xml' &&
-    file.type !== 'image/gif'
-  );
-}
-
-function revokePreviewUrls(image: PreviewImage): void {
-  URL.revokeObjectURL(image.preview);
-  if (image.compressedPreview) {
-    URL.revokeObjectURL(image.compressedPreview);
+function revokePreviewUrls(media: PreviewMedia): void {
+  URL.revokeObjectURL(media.preview);
+  if (media.compressedPreview) {
+    URL.revokeObjectURL(media.compressedPreview);
   }
 }
 
@@ -84,19 +94,19 @@ async function mapWithConcurrency<T, R>(
 export default function ImageUploader() {
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadedImages, setUploadedImages] = useState<UploadedImage[]>([]);
-  const [previewImages, setPreviewImages] = useState<PreviewImage[]>([]);
+  const [uploadedItems, setUploadedItems] = useState<UploadedMedia[]>([]);
+  const [previewItems, setPreviewItems] = useState<PreviewMedia[]>([]);
   const [quality, setQuality] = useState(80);
   const [useHashName, setUseHashName] = useState(false);
   const [enableWebpCompression, setEnableWebpCompression] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const previewImagesRef = useRef<PreviewImage[]>([]);
+  const previewItemsRef = useRef<PreviewMedia[]>([]);
   const compressionRunIdRef = useRef(0);
   const { toasts, removeToast, showSuccess, showError, showInfo } = useToast();
 
   useEffect(() => {
-    previewImagesRef.current = previewImages;
-  }, [previewImages]);
+    previewItemsRef.current = previewItems;
+  }, [previewItems]);
 
   const createCompressedPreview = async (
     file: File,
@@ -146,7 +156,7 @@ export default function ImageUploader() {
 
   const syncCompressionState = useCallback(
     async (
-      images: PreviewImage[],
+      items: PreviewMedia[],
       nextQuality: number,
       compressionEnabled: boolean
     ) => {
@@ -154,14 +164,14 @@ export default function ImageUploader() {
       compressionRunIdRef.current = runId;
 
       if (!compressionEnabled) {
-        setPreviewImages((prev) =>
-          prev.map((image) => {
-            if (image.compressedPreview) {
-              URL.revokeObjectURL(image.compressedPreview);
+        setPreviewItems((prev) =>
+          prev.map((item) => {
+            if (item.compressedPreview) {
+              URL.revokeObjectURL(item.compressedPreview);
             }
 
             return {
-              ...image,
+              ...item,
               compressedPreview: undefined,
               compressedSize: undefined,
               compressedFile: undefined,
@@ -173,18 +183,18 @@ export default function ImageUploader() {
       }
 
       const compressibleIds = new Set(
-        images.filter((image) => canCompress(image.file)).map((image) => image.id)
+        items.filter((item) => canCompressImage(item.file)).map((item) => item.id)
       );
 
-      setPreviewImages((prev) =>
-        prev.map((image) => {
-          if (!compressibleIds.has(image.id)) {
-            if (image.compressedPreview) {
-              URL.revokeObjectURL(image.compressedPreview);
+      setPreviewItems((prev) =>
+        prev.map((item) => {
+          if (!compressibleIds.has(item.id)) {
+            if (item.compressedPreview) {
+              URL.revokeObjectURL(item.compressedPreview);
             }
 
             return {
-              ...image,
+              ...item,
               compressedPreview: undefined,
               compressedSize: undefined,
               compressedFile: undefined,
@@ -193,40 +203,40 @@ export default function ImageUploader() {
           }
 
           return {
-            ...image,
+            ...item,
             isProcessing: true,
           };
         })
       );
 
       await mapWithConcurrency(
-        images.filter((image) => compressibleIds.has(image.id)),
+        items.filter((item) => compressibleIds.has(item.id)),
         PREVIEW_CONCURRENCY,
-        async (image) => {
+        async (item) => {
           try {
-            const compressed = await createCompressedPreview(image.file, nextQuality);
+            const compressed = await createCompressedPreview(item.file, nextQuality);
             if (compressionRunIdRef.current !== runId) {
               URL.revokeObjectURL(compressed.url);
               return;
             }
 
-            setPreviewImages((prev) =>
-              prev.map((item) => {
-                if (item.id !== image.id) {
-                  return item;
+            setPreviewItems((prev) =>
+              prev.map((entry) => {
+                if (entry.id !== item.id) {
+                  return entry;
                 }
 
-                if (item.compressedPreview && item.compressedPreview !== compressed.url) {
-                  URL.revokeObjectURL(item.compressedPreview);
+                if (entry.compressedPreview && entry.compressedPreview !== compressed.url) {
+                  URL.revokeObjectURL(entry.compressedPreview);
                 }
 
                 return {
-                  ...item,
+                  ...entry,
                   compressedSize: compressed.blob.size,
                   compressedPreview: compressed.url,
                   compressedFile: new File(
                     [compressed.blob],
-                    item.file.name.replace(/\.[^/.]+$/, '') + '.webp',
+                    entry.file.name.replace(/\.[^/.]+$/, '') + '.webp',
                     { type: 'image/webp' }
                   ),
                   isProcessing: false,
@@ -239,14 +249,14 @@ export default function ImageUploader() {
               return;
             }
 
-            setPreviewImages((prev) =>
-              prev.map((item) =>
-                item.id === image.id
+            setPreviewItems((prev) =>
+              prev.map((entry) =>
+                entry.id === item.id
                   ? {
-                      ...item,
+                      ...entry,
                       isProcessing: false,
                     }
-                  : item
+                  : entry
               )
             );
           }
@@ -257,13 +267,13 @@ export default function ImageUploader() {
   );
 
   useEffect(() => {
-    if (previewImages.length === 0) {
+    if (previewItems.length === 0) {
       return;
     }
 
     const timer = window.setTimeout(() => {
-      void syncCompressionState(previewImagesRef.current, quality, enableWebpCompression);
-    }, 200);
+      void syncCompressionState(previewItemsRef.current, quality, enableWebpCompression);
+    }, 180);
 
     return () => window.clearTimeout(timer);
   }, [enableWebpCompression, quality, syncCompressionState]);
@@ -271,15 +281,15 @@ export default function ImageUploader() {
   useEffect(() => {
     return () => {
       compressionRunIdRef.current += 1;
-      previewImagesRef.current.forEach(revokePreviewUrls);
+      previewItemsRef.current.forEach(revokePreviewUrls);
     };
   }, []);
 
-  const appendPreviews = (images: PreviewImage[]) => {
-    const nextImages = [...previewImagesRef.current, ...images];
-    previewImagesRef.current = nextImages;
-    setPreviewImages(nextImages);
-    return nextImages;
+  const appendPreviews = (items: PreviewMedia[]) => {
+    const nextItems = [...previewItemsRef.current, ...items];
+    previewItemsRef.current = nextItems;
+    setPreviewItems(nextItems);
+    return nextItems;
   };
 
   const handleDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {
@@ -300,23 +310,27 @@ export default function ImageUploader() {
   }, []);
 
   const handleFiles = async (files: FileList | File[]) => {
-    const imageFiles = Array.from(files).filter((file) => file.type.startsWith('image/'));
+    const supportedFiles = Array.from(files).filter((file) => isSupportedUploadFile(file));
 
-    if (imageFiles.length === 0) {
-      showError('请选择图片文件');
+    if (supportedFiles.length === 0) {
+      showError('仅支持图片或 MP4 / WebM 视频');
       return;
     }
 
-    const nextPreviewImages = imageFiles.map<PreviewImage>((file, index) => ({
-      id: `${file.name}-${file.lastModified}-${file.size}-${index}-${crypto.randomUUID()}`,
-      file,
-      preview: URL.createObjectURL(file),
-      originalSize: file.size,
-      isProcessing: enableWebpCompression && canCompress(file),
-    }));
+    const nextPreviewItems = supportedFiles.map<PreviewMedia>((file, index) => {
+      const isVideo = isVideoAsset({ key: file.name, mimeType: file.type });
+      return {
+        id: `${file.name}-${file.lastModified}-${file.size}-${index}-${crypto.randomUUID()}`,
+        file,
+        preview: URL.createObjectURL(file),
+        originalSize: file.size,
+        isVideo,
+        isProcessing: enableWebpCompression && canCompressImage(file),
+      };
+    });
 
-    const mergedPreviewImages = appendPreviews(nextPreviewImages);
-    await syncCompressionState(mergedPreviewImages, quality, enableWebpCompression);
+    const mergedPreviewItems = appendPreviews(nextPreviewItems);
+    await syncCompressionState(mergedPreviewItems, quality, enableWebpCompression);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -335,7 +349,7 @@ export default function ImageUploader() {
 
     if (response.status === 401) {
       redirectToLogin();
-      throw new Error('登录已过期，请重新登录');
+      throw new Error('登录已过期');
     }
 
     const result = (await response.json().catch(() => ({}))) as UploadResponse;
@@ -346,36 +360,36 @@ export default function ImageUploader() {
     return result;
   };
 
-  const uploadPreviewImages = async () => {
-    if (previewImages.length === 0) {
-      showInfo('没有可上传的图片');
+  const uploadPreviewItems = async () => {
+    if (previewItems.length === 0) {
+      showInfo('暂无待上传文件');
       return;
     }
 
     setIsUploading(true);
 
     try {
-      const snapshots = [...previewImagesRef.current];
+      const snapshots = [...previewItemsRef.current];
       const results = await mapWithConcurrency(
         snapshots,
         UPLOAD_CONCURRENCY,
-        async (image) => {
+        async (item) => {
           const fileToUpload =
-            enableWebpCompression && canCompress(image.file) && image.compressedFile
-              ? image.compressedFile
-              : image.file;
+            enableWebpCompression && canCompressImage(item.file) && item.compressedFile
+              ? item.compressedFile
+              : item.file;
 
           try {
             const result = await uploadFile(fileToUpload);
             return {
-              id: image.id,
+              id: item.id,
               fileName: fileToUpload.name,
               result,
             };
           } catch (error) {
             return {
-              id: image.id,
-              fileName: image.file.name,
+              id: item.id,
+              fileName: item.file.name,
               error: error instanceof Error ? error.message : '上传失败',
             };
           }
@@ -383,25 +397,23 @@ export default function ImageUploader() {
       );
 
       const successfulIds = new Set<string>();
-      const nextUploadedImages: UploadedImage[] = [];
+      const nextUploaded: UploadedMedia[] = [];
       const failedFiles: string[] = [];
 
       results.forEach((item) => {
         if (item.result?.success && item.result.data) {
           successfulIds.add(item.id);
-          nextUploadedImages.push(item.result.data);
+          nextUploaded.push(item.result.data);
           return;
         }
 
         failedFiles.push(`${item.fileName}: ${item.error || item.result?.error || '上传失败'}`);
       });
 
-      if (nextUploadedImages.length > 0) {
-        setUploadedImages((prev) => [...nextUploadedImages.reverse(), ...prev].slice(0, 12));
+      if (nextUploaded.length > 0) {
+        setUploadedItems((prev) => [...nextUploaded.reverse(), ...prev].slice(0, 12));
         showSuccess(
-          nextUploadedImages.length === 1
-            ? '图片上传成功'
-            : `成功上传 ${nextUploadedImages.length} 张图片`
+          nextUploaded.length === 1 ? '已上传' : `已上传 ${nextUploaded.length} 个文件`
         );
       }
 
@@ -409,15 +421,15 @@ export default function ImageUploader() {
         showError(
           failedFiles.length === 1
             ? failedFiles[0]
-            : `${failedFiles.length} 张图片上传失败`
+            : `${failedFiles.length} 个文件上传失败`
         );
       }
 
       if (successfulIds.size > 0) {
-        setPreviewImages((prev) => {
-          const remaining = prev.filter((image) => !successfulIds.has(image.id));
+        setPreviewItems((prev) => {
+          const remaining = prev.filter((item) => !successfulIds.has(item.id));
           prev
-            .filter((image) => successfulIds.has(image.id))
+            .filter((item) => successfulIds.has(item.id))
             .forEach(revokePreviewUrls);
           return remaining;
         });
@@ -427,26 +439,26 @@ export default function ImageUploader() {
     }
   };
 
-  const removePreviewImage = async (id: string) => {
-    const currentImages = previewImagesRef.current;
-    const imageToRemove = currentImages.find((image) => image.id === id);
-    if (!imageToRemove) {
+  const removePreviewItem = async (id: string) => {
+    const currentItems = previewItemsRef.current;
+    const itemToRemove = currentItems.find((item) => item.id === id);
+    if (!itemToRemove) {
       return;
     }
 
-    revokePreviewUrls(imageToRemove);
-    const remainingImages = currentImages.filter((image) => image.id !== id);
+    revokePreviewUrls(itemToRemove);
+    const remainingItems = currentItems.filter((item) => item.id !== id);
     compressionRunIdRef.current += 1;
-    setPreviewImages(remainingImages);
+    setPreviewItems(remainingItems);
 
-    if (remainingImages.length > 0) {
-      await syncCompressionState(remainingImages, quality, enableWebpCompression);
+    if (remainingItems.length > 0) {
+      await syncCompressionState(remainingItems, quality, enableWebpCompression);
     }
   };
 
   const clearPreviews = () => {
     compressionRunIdRef.current += 1;
-    setPreviewImages((prev) => {
+    setPreviewItems((prev) => {
       prev.forEach(revokePreviewUrls);
       return [];
     });
@@ -482,12 +494,12 @@ export default function ImageUploader() {
       const files: File[] = [];
       for (let index = 0; index < items.length; index += 1) {
         const item = items[index];
-        if (!item.type.startsWith('image/')) {
+        if (!item.type.startsWith('image/') && !item.type.startsWith('video/')) {
           continue;
         }
 
         const file = item.getAsFile();
-        if (file) {
+        if (file && isSupportedUploadFile(file)) {
           files.push(file);
         }
       }
@@ -506,291 +518,328 @@ export default function ImageUploader() {
     };
   }, [handlePaste]);
 
-  const copyToClipboard = async (text: string, label: '链接' | 'Markdown' = '链接') => {
+  const copyToClipboard = async (text: string, label: '链接' | 'Markdown' | 'HTML' = '链接') => {
     try {
       await navigator.clipboard.writeText(text);
-      showSuccess(`已复制${label}`, 1800);
+      showSuccess(`已复制 ${label}`, 1800);
     } catch (error) {
       console.error('复制失败:', error);
-      showError('复制失败，请手动复制');
+      showError('复制失败');
     }
   };
 
-  const formatFileSize = (bytes: number): string => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
-  };
-
-  const processingCount = previewImages.filter((image) => image.isProcessing).length;
-  const compressedCount = previewImages.filter((image) => image.compressedSize).length;
-  const totalOriginalSize = previewImages.reduce(
-    (total, image) => total + image.originalSize,
-    0
-  );
-  const totalUploadSize = previewImages.reduce((total, image) => {
-    if (
-      enableWebpCompression &&
-      canCompress(image.file) &&
-      image.compressedSize
-    ) {
-      return total + image.compressedSize;
+  const totalOriginalSize = previewItems.reduce((total, item) => total + item.originalSize, 0);
+  const totalUploadSize = previewItems.reduce((total, item) => {
+    if (enableWebpCompression && canCompressImage(item.file) && item.compressedSize) {
+      return total + item.compressedSize;
     }
 
-    return total + image.originalSize;
+    return total + item.originalSize;
   }, 0);
   const canUpload =
-    previewImages.length > 0 &&
+    previewItems.length > 0 &&
     !isUploading &&
-    previewImages.every((image) => !image.isProcessing);
-  const recentCountLabel = uploadedImages.length > 0 ? `${uploadedImages.length} 条` : '暂无';
+    previewItems.every((item) => !item.isProcessing);
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="space-y-5">
-        <section className="panel panel-light p-4 sm:p-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-[var(--ink)]">上传</h2>
-            <a href="/gallery" className="button-secondary px-3 py-2">
-              图库
-            </a>
-          </div>
+    <div className="grid gap-6 pt-2 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+      <div className="min-w-0 space-y-5">
+        <section className="card overflow-hidden">
+          <div className="p-5 sm:p-6">
+            <div
+              className={`rounded-xl border border-dashed px-6 py-11 text-center transition-colors ${
+                isDragging
+                  ? 'border-[hsl(var(--fg))] bg-[hsl(var(--secondary))]'
+                  : 'border-[hsl(var(--border-strong))] bg-[hsl(var(--bg))] hover:border-[hsl(var(--fg)/0.45)]'
+              }`}
+              onDragEnter={handleDragEnter}
+              onDragLeave={handleDragLeave}
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
+            >
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--fg))]">
+                <UploadIcon className="h-[18px] w-[18px]" />
+              </div>
 
-          <div
-            className={`rounded-xl border p-6 text-center ${
-              isDragging
-                ? 'border-[var(--accent)] bg-white'
-                : 'border-dashed border-[var(--line-strong)] bg-[var(--surface)]'
-            }`}
-            onDragEnter={handleDragEnter}
-            onDragLeave={handleDragLeave}
-            onDragOver={handleDragOver}
-            onDrop={handleDrop}
-          >
-            <p className="text-base font-medium text-[var(--ink)]">
-              {isDragging ? '松开即可上传' : '拖拽到这里，或直接粘贴截图'}
-            </p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="button-primary px-4 py-2.5 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={isUploading}
-              >
-                选择文件
-              </button>
-              <button
-                onClick={() => void uploadPreviewImages()}
-                disabled={!canUpload}
-                className="button-secondary px-4 py-2.5 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isUploading ? '上传中...' : '开始上传'}
-              </button>
+              <p className="mt-4 text-[15px] font-medium text-[hsl(var(--fg))]">
+                {isDragging ? '松开添加到队列' : '拖拽、粘贴或选择文件'}
+              </p>
+              <p className="mt-1 font-mono text-[12px] text-[hsl(var(--faint))]">
+                JPG · PNG · WebP · GIF · SVG · MP4 · WebM
+              </p>
+
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={previewItems.length === 0 ? 'btn btn-primary' : 'btn'}
+                  disabled={isUploading}
+                >
+                  选择文件
+                </button>
+                {previewItems.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => void uploadPreviewItems()}
+                    disabled={!canUpload}
+                    className="btn btn-primary"
+                  >
+                    {isUploading ? '上传中...' : `上传 (${previewItems.length})`}
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="flex items-center gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-sm text-[var(--ink)]">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.55)] px-5 py-3.5 sm:px-6">
+            <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[13.5px] text-[hsl(var(--fg))]">
               <input
                 type="checkbox"
                 checked={useHashName}
                 onChange={(event) => setUseHashName(event.target.checked)}
-                className="h-4 w-4 rounded border-[var(--line-strong)] bg-[var(--paper)] text-[var(--accent)]"
+                className="check-mono"
               />
               <span>随机文件名</span>
             </label>
-            <label className="flex items-center gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-sm text-[var(--ink)]">
+
+            <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[13.5px] text-[hsl(var(--fg))]">
               <input
                 type="checkbox"
                 checked={enableWebpCompression}
                 onChange={(event) => setEnableWebpCompression(event.target.checked)}
-                className="h-4 w-4 rounded border-[var(--line-strong)] bg-[var(--paper)] text-[var(--accent)]"
+                className="check-mono"
               />
               <span>WebP 压缩</span>
             </label>
-          </div>
 
-          {enableWebpCompression ? (
-            <div className="mt-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5">
-              <div className="mb-2 flex items-center justify-between text-sm text-[var(--ink-soft)]">
-                <span>压缩质量</span>
-                <span className="font-medium text-[var(--ink)]">{quality}%</span>
+            {enableWebpCompression ? (
+              <div className="flex flex-1 items-center gap-3 sm:min-w-[180px] sm:max-w-[240px]">
+                <span className="shrink-0 text-[12.5px] text-[hsl(var(--muted-fg))]">质量</span>
+                <input
+                  type="range"
+                  min="10"
+                  max="100"
+                  value={quality}
+                  onChange={(event) => setQuality(Number.parseInt(event.target.value, 10))}
+                  className="range-mono w-full"
+                  aria-label="WebP 压缩质量"
+                />
+                <span className="w-9 shrink-0 text-right font-mono text-[12.5px] text-[hsl(var(--fg))]">
+                  {quality}%
+                </span>
               </div>
-              <input
-                type="range"
-                min="10"
-                max="100"
-                value={quality}
-                onChange={(event) => setQuality(Number.parseInt(event.target.value, 10))}
-                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-[rgba(15,23,42,0.12)]"
-                style={{ accentColor: 'var(--accent)' }}
-              />
-            </div>
-          ) : null}
-
-          <div className="mt-4 flex flex-wrap gap-2 text-xs text-[var(--ink-soft)]">
-            <span className="status-pill">队列 {previewImages.length}</span>
-            <span className="status-pill">已压缩 {compressedCount}</span>
-            <span className="status-pill">处理中 {processingCount}</span>
-            <span className="status-pill">
-              体积 {formatFileSize(totalOriginalSize)} → {formatFileSize(totalUploadSize)}
-            </span>
+            ) : null}
           </div>
 
           <input
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*"
+            accept={UPLOAD_ACCEPT_ATTRIBUTE}
             onChange={handleFileInput}
             className="hidden"
           />
         </section>
 
-        <section className="panel panel-light p-4 sm:p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[var(--ink)]">待上传列表</h3>
-            {previewImages.length > 0 ? (
-              <button onClick={clearPreviews} className="button-ghost px-3 py-2 text-xs">
+        {previewItems.length > 0 ? (
+          <section className="card overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-[hsl(var(--border))] px-5 py-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h2 className="text-[14px] font-bold text-[hsl(var(--fg))]">
+                  待上传
+                  <span className="ml-1.5 font-mono text-[12.5px] font-normal text-[hsl(var(--muted-fg))]">
+                    {previewItems.length}
+                  </span>
+                </h2>
+                <span className="font-mono text-[12px] text-[hsl(var(--faint))]">
+                  {formatFileSize(totalOriginalSize)}
+                  {totalUploadSize !== totalOriginalSize
+                    ? ` → ${formatFileSize(totalUploadSize)}`
+                    : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={clearPreviews}
+                disabled={isUploading}
+                className="btn btn-sm btn-ghost"
+              >
                 清空
               </button>
-            ) : null}
-          </div>
-
-          {previewImages.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[var(--line)] bg-[var(--surface)] px-4 py-8 text-center text-sm text-[var(--muted)]">
-              暂无待上传文件
             </div>
-          ) : (
-            <div className="space-y-2">
-              {previewImages.map((previewImage) => {
+
+            <div className="divide-y divide-[hsl(var(--border))]">
+              {previewItems.map((item) => {
                 const useCompressedPreview =
-                  enableWebpCompression && Boolean(previewImage.compressedPreview);
+                  enableWebpCompression && Boolean(item.compressedPreview);
                 const uploadSize = useCompressedPreview
-                  ? previewImage.compressedSize || previewImage.originalSize
-                  : previewImage.originalSize;
-                const deltaPercent = previewImage.compressedSize
+                  ? item.compressedSize || item.originalSize
+                  : item.originalSize;
+                const deltaPercent = item.compressedSize
                   ? Math.round(
-                      ((previewImage.originalSize - previewImage.compressedSize) /
-                        previewImage.originalSize) *
-                        100
+                      ((item.originalSize - item.compressedSize) / item.originalSize) * 100
                     )
                   : null;
 
                 return (
                   <article
-                    key={previewImage.id}
-                    className="flex items-center gap-3 rounded-lg border border-[var(--line)] bg-white px-3 py-2.5"
+                    key={item.id}
+                    className="flex items-center gap-3.5 px-5 py-3"
                   >
-                    <img
-                      src={
-                        useCompressedPreview
-                          ? previewImage.compressedPreview
-                          : previewImage.preview
-                      }
-                      alt={previewImage.file.name}
-                      className="h-12 w-12 shrink-0 rounded-md object-cover"
-                    />
+                    <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--secondary))]">
+                      {item.isVideo ? (
+                        <>
+                          <video
+                            src={item.preview}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute bottom-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded bg-[hsl(var(--fg)/0.8)] text-[hsl(var(--bg))]">
+                            <VideoIcon className="h-2.5 w-2.5" />
+                          </span>
+                        </>
+                      ) : (
+                        <img
+                          src={useCompressedPreview ? item.compressedPreview : item.preview}
+                          alt={item.file.name}
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                    </div>
+
                     <div className="min-w-0 flex-1">
                       <p
-                        className="truncate text-sm font-medium text-[var(--ink)]"
-                        title={previewImage.file.name}
+                        className="truncate font-mono text-[13px] font-medium text-[hsl(var(--fg))]"
+                        title={item.file.name}
                       >
-                        {previewImage.file.name}
+                        {item.file.name}
                       </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--muted)]">
-                        <span>{formatFileSize(previewImage.originalSize)}</span>
-                        {previewImage.compressedSize ? (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-[hsl(var(--muted-fg))]">
+                        <span className="font-mono">{formatFileSize(item.originalSize)}</span>
+                        {item.compressedSize ? (
                           <>
                             <span>→</span>
-                            <span>{formatFileSize(uploadSize)}</span>
+                            <span className="font-mono">{formatFileSize(uploadSize)}</span>
                             {deltaPercent !== null ? (
-                              <span
-                                className={
-                                  deltaPercent >= 0
-                                    ? 'text-[var(--success)]'
-                                    : 'text-[var(--danger)]'
-                                }
-                              >
+                              <span className="font-mono text-[hsl(var(--faint))]">
                                 {deltaPercent >= 0
                                   ? `-${deltaPercent}%`
                                   : `+${Math.abs(deltaPercent)}%`}
                               </span>
                             ) : null}
                           </>
-                        ) : null}
-                        {previewImage.isProcessing ? (
-                          <span className="text-[var(--accent)]">压缩中...</span>
+                        ) : item.isProcessing ? (
+                          <span>压缩中...</span>
+                        ) : item.isVideo ? (
+                          <span>原样上传</span>
                         ) : null}
                       </div>
                     </div>
+
                     <button
-                      onClick={() => void removePreviewImage(previewImage.id)}
-                      className="rounded-md border border-[var(--line)] px-2 py-1 text-xs text-[var(--ink-soft)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
+                      type="button"
+                      onClick={() => void removePreviewItem(item.id)}
+                      className="btn btn-icon-sm btn-ghost"
+                      title="移除"
+                      aria-label={`移除 ${item.file.name}`}
                     >
-                      删除
+                      <CloseIcon className="h-3.5 w-3.5" />
                     </button>
                   </article>
                 );
               })}
             </div>
-          )}
-        </section>
+          </section>
+        ) : null}
       </div>
 
-      <aside className="panel panel-light p-4 sm:p-5 xl:sticky xl:top-[5.2rem] xl:max-h-[calc(100vh-6.2rem)] xl:overflow-y-auto">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-[var(--ink)]">可复制</h3>
-          <span className="text-xs text-[var(--muted)]">{recentCountLabel}</span>
+      <aside className="card overflow-hidden lg:sticky lg:top-[84px] lg:max-h-[calc(100vh-108px)] lg:overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-4 py-3">
+          <h2 className="text-[14px] font-bold text-[hsl(var(--fg))]">最近上传</h2>
+          <span className="font-mono text-[12px] text-[hsl(var(--faint))]">
+            {uploadedItems.length}
+          </span>
         </div>
 
-        <div className="space-y-2">
-          {uploadedImages.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[var(--line)] bg-[var(--surface)] px-4 py-8 text-center text-sm text-[var(--muted)]">
-              暂无上传记录
-            </div>
-          ) : (
-            uploadedImages.map((image, index) => (
-              <article
-                key={`${image.key}-${index}`}
-                className="rounded-lg border border-[var(--line)] bg-white p-3"
-              >
-                <div className="flex items-start gap-2.5">
-                  <img
-                    src={image.url}
-                    alt="Uploaded"
-                    className="h-11 w-11 rounded-md object-cover"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-[var(--ink)]">
-                      {image.key.split('/').pop()}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">
-                      {formatFileSize(image.size)}
-                    </p>
+        {uploadedItems.length === 0 ? (
+          <div className="px-4 py-10 text-center text-[13px] text-[hsl(var(--faint))]">
+            暂无记录
+          </div>
+        ) : (
+          <div className="divide-y divide-[hsl(var(--border))]">
+            {uploadedItems.map((item, index) => {
+              const isVideo = isVideoAsset(item);
+              const embed = getEmbedSnippet(item.url, item.mimeType, item.key);
+              const fileName = item.key.split('/').pop() || item.key;
+
+              return (
+                <article key={`${item.key}-${index}`} className="p-3.5">
+                  <div className="flex items-center gap-3">
+                    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--secondary))]">
+                      {isVideo ? (
+                        <video
+                          src={item.url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={item.url}
+                          alt={fileName}
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className="truncate font-mono text-[12.5px] font-medium text-[hsl(var(--fg))]"
+                        title={fileName}
+                      >
+                        {fileName}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11.5px] text-[hsl(var(--faint))]">
+                        {formatFileSize(item.size)}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => void copyToClipboard(image.url, '链接')}
-                    className="button-secondary px-2 py-2 text-xs"
-                  >
-                    链接
-                  </button>
-                  <button
-                    onClick={() =>
-                      void copyToClipboard(`![Image](${image.url})`, 'Markdown')
-                    }
-                    className="button-secondary px-2 py-2 text-xs"
-                  >
-                    Markdown
-                  </button>
-                </div>
-              </article>
-            ))
-          )}
-        </div>
+
+                  <div className="mt-2.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(item.url, '链接')}
+                      className="btn btn-sm flex-1"
+                    >
+                      <CopyIcon className="h-3.5 w-3.5" />
+                      <span>链接</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(embed.text, embed.label)}
+                      className="btn btn-sm flex-1"
+                    >
+                      <CodeIcon className="h-3.5 w-3.5" />
+                      <span>{embed.shortLabel}</span>
+                    </button>
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-icon-sm btn-ghost"
+                      title="打开原文件"
+                      aria-label="打开原文件"
+                    >
+                      <ExternalLinkIcon className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </aside>
 
       <ToastManager toasts={toasts} removeToast={removeToast} />

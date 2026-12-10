@@ -1,8 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ToastManager } from './Toast';
-import { useToast } from '../hooks/useToast';
 
-interface ImageInfo {
+import { formatFileSize, getEmbedSnippet, isVideoAsset } from '~/lib/media';
+import { useToast } from '../hooks/useToast';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  CodeIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  GridIcon,
+  ListIcon,
+  RefreshIcon,
+  SearchIcon,
+  TrashIcon,
+  VideoIcon,
+} from './Icons';
+import SlidingSegmented from './SlidingSegmented';
+import { ToastManager } from './Toast';
+
+interface MediaInfo {
   key: string;
   url: string;
   size: number;
@@ -17,7 +34,7 @@ interface DeleteFailure {
 
 interface ImagesResponse {
   success: boolean;
-  data?: ImageInfo[];
+  data?: MediaInfo[];
   error?: string;
   details?: string;
   pagination?: {
@@ -35,8 +52,33 @@ interface DeleteImagesResponse {
 }
 
 type SortOrder = 'time-desc' | 'time-asc';
+type BrowseMode = 'page' | 'all';
+type ViewMode = 'grid' | 'list';
+type PageSize = 12 | 24 | 48 | 96;
+type GridCols = 2 | 3 | 4 | 5;
 
-const IMAGES_PER_PAGE = 60;
+const PAGE_SIZE_OPTIONS: ReadonlyArray<{ value: PageSize; label: string }> = [
+  { value: 12, label: '12' },
+  { value: 24, label: '24' },
+  { value: 48, label: '48' },
+  { value: 96, label: '96' },
+];
+
+const GRID_COL_OPTIONS: ReadonlyArray<{ value: GridCols; label: string }> = [
+  { value: 2, label: '2' },
+  { value: 3, label: '3' },
+  { value: 4, label: '4' },
+  { value: 5, label: '5' },
+];
+
+const GRID_COL_CLASSES: Record<GridCols, string> = {
+  2: 'grid-cols-1 sm:grid-cols-2',
+  3: 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3',
+  4: 'grid-cols-1 sm:grid-cols-2 md:grid-cols-4',
+  5: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5',
+};
+
+const ALL_MODE_BATCH_SIZE = 100;
 
 function getLoginPath(): string {
   return `/login?next=${encodeURIComponent('/gallery')}`;
@@ -46,84 +88,49 @@ function getDisplayName(key: string): string {
   return key.split('/').pop() || key;
 }
 
-function getDisplayStem(key: string): string {
-  const displayName = getDisplayName(key);
-  const stem = displayName.replace(/\.[^.]+$/, '');
-  return stem || displayName;
-}
-
-function getFileExtension(key: string): string {
-  const match = getDisplayName(key).match(/\.([^.]+)$/);
-  return match ? match[1].toUpperCase() : '';
-}
-
-function getMimeLabel(mimeType: string): string {
-  return mimeType.replace('image/', '').toUpperCase();
+function getFormatLabel(item: MediaInfo): string {
+  const match = getDisplayName(item.key).match(/\.([^.]+)$/);
+  if (match) return match[1].toUpperCase();
+  return item.mimeType.split('/').pop()?.toUpperCase() || 'FILE';
 }
 
 function formatShortDate(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-  }).format(new Date(value));
-}
-
-function formatClockTime(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value));
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 function formatDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-  }).format(new Date(value));
-}
-
-function getToggleButtonClass(active: boolean): string {
-  return [
-    'inline-flex items-center justify-center rounded-[11px] border px-4 py-2.5 text-[13px] font-semibold transition-all duration-200',
-    active
-      ? 'border-[var(--line-strong)] bg-[var(--paper-strong)] text-[var(--ink)] shadow-[0_8px_18px_rgba(24,28,24,0.06)]'
-      : 'border-transparent bg-transparent text-[var(--ink-soft)] hover:border-[var(--line)] hover:bg-[rgba(255,255,255,0.52)] hover:text-[var(--ink)]',
-  ].join(' ');
-}
-
-function getActionButtonClass(variant: 'secondary' | 'ghost' | 'danger'): string {
-  const base =
-    'inline-flex items-center justify-center rounded-[12px] border px-3 py-2.5 text-[13px] font-semibold whitespace-nowrap transition-all duration-200';
-
-  if (variant === 'secondary') {
-    return `${base} border-[var(--line)] bg-[rgba(255,252,247,0.82)] text-[var(--ink)] hover:border-[var(--line-strong)] hover:bg-[rgba(255,255,255,0.92)]`;
-  }
-
-  if (variant === 'ghost') {
-    return `${base} border-[rgba(89,103,83,0.16)] bg-transparent text-[var(--ink-soft)] hover:border-[var(--line)] hover:bg-[rgba(255,255,255,0.82)] hover:text-[var(--ink)]`;
-  }
-
-  return `${base} border-[rgba(159,97,83,0.18)] bg-[rgba(159,97,83,0.9)] text-[var(--paper-strong)] hover:shadow-[0_10px_24px_rgba(159,97,83,0.14)]`;
+  }).format(date);
 }
 
 export default function ImageGallery() {
-  const [images, setImages] = useState<ImageInfo[]>([]);
+  const [items, setItems] = useState<MediaInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingAll, setLoadingAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [errorDetails, setErrorDetails] = useState<string | null>(null);
-  const [selectedImages, setSelectedImages] = useState<Set<string>>(new Set());
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [browseMode, setBrowseMode] = useState<'page' | 'all'>('page');
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [browseMode, setBrowseMode] = useState<BrowseMode>('page');
+  const [pageSize, setPageSize] = useState<PageSize>(24);
+  const [gridCols, setGridCols] = useState<GridCols>(3);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [cursorHistory, setCursorHistory] = useState<Array<string | null>>([null]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [activeImage, setActiveImage] = useState<ImageInfo | null>(null);
+  const [activeItem, setActiveItem] = useState<MediaInfo | null>(null);
   const [loadedCount, setLoadedCount] = useState(0);
   const [sortOrder, setSortOrder] = useState<SortOrder>('time-desc');
   const [searchQuery, setSearchQuery] = useState('');
@@ -132,21 +139,38 @@ export default function ImageGallery() {
   const currentCursor = cursorHistory[pageIndex] ?? null;
 
   useEffect(() => {
-    if (browseMode !== 'page') {
+    try {
+      const savedSize = Number(localStorage.getItem('lf-page-size'));
+      if (savedSize === 12 || savedSize === 24 || savedSize === 48 || savedSize === 96) {
+        setPageSize(savedSize);
+      }
+      const savedCols = Number(localStorage.getItem('lf-grid-cols'));
+      if (savedCols === 2 || savedCols === 3 || savedCols === 4 || savedCols === 5) {
+        setGridCols(savedCols);
+      }
+    } catch {
+      // Ignore storage access errors
+    } finally {
+      setPrefsHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!prefsHydrated || browseMode !== 'page') {
       return;
     }
 
-    void loadPage(currentCursor);
-  }, [browseMode, currentCursor]);
+    void loadPage(currentCursor, pageSize);
+  }, [prefsHydrated, browseMode, currentCursor, pageSize]);
 
   useEffect(() => {
-    if (!activeImage) {
+    if (!activeItem) {
       return;
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setActiveImage(null);
+        setActiveItem(null);
       }
     };
 
@@ -154,11 +178,11 @@ export default function ImageGallery() {
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [activeImage]);
+  }, [activeItem]);
 
-  const fetchImagePage = async (cursor: string | null) => {
+  const fetchPage = async (cursor: string | null, limit: number) => {
     const params = new URLSearchParams({
-      limit: IMAGES_PER_PAGE.toString(),
+      limit: limit.toString(),
     });
 
     if (cursor) {
@@ -168,58 +192,56 @@ export default function ImageGallery() {
     const response = await fetch(`/api/images?${params.toString()}`);
     if (response.status === 401) {
       window.location.assign(getLoginPath());
-      throw new Error('登录已过期，请重新登录');
+      throw new Error('登录已过期');
     }
 
     const result = (await response.json().catch(() => ({}))) as ImagesResponse;
 
     if (!response.ok || !result.success || !result.data) {
-      throw new Error(result.error || result.details || '加载图片失败');
+      throw new Error(result.error || result.details || '加载失败');
     }
 
     return {
-      images: result.data,
+      items: result.data,
       nextCursor: result.pagination?.nextCursor || null,
       hasMore: Boolean(result.pagination?.hasMore),
     };
   };
 
-  const loadPage = async (cursor: string | null = currentCursor) => {
+  const loadPage = async (cursor: string | null = currentCursor, limit: number = pageSize) => {
     try {
       setLoading(true);
-      const result = await fetchImagePage(cursor);
+      const result = await fetchPage(cursor, limit);
 
-      setImages(result.images);
+      setItems(result.items);
       setNextCursor(result.nextCursor);
-      setLoadedCount(result.images.length);
-      setSelectedImages(new Set());
+      setLoadedCount(result.items.length);
+      setSelectedKeys(new Set());
       setError(null);
-      setErrorDetails(null);
     } catch (err) {
-      console.error('加载图片失败:', err);
+      console.error('加载失败:', err);
       setError(err instanceof Error ? err.message : '网络错误');
-      setErrorDetails(err instanceof Error ? err.message : '未知错误');
     } finally {
       setLoading(false);
     }
   };
 
-  const loadAllImages = async () => {
+  const loadAllItems = async () => {
+    if (loadingAll) return;
+
     try {
       setBrowseMode('all');
       setLoading(true);
       setLoadingAll(true);
-      setSelectedImages(new Set());
+      setSelectedKeys(new Set());
 
       let cursor: string | null = null;
-      let collected: ImageInfo[] = [];
-      let pageCounter = 0;
+      let collected: MediaInfo[] = [];
 
       while (true) {
-        const result = await fetchImagePage(cursor);
-        pageCounter += 1;
-        collected = [...collected, ...result.images];
-        setImages(collected);
+        const result = await fetchPage(cursor, ALL_MODE_BATCH_SIZE);
+        collected = [...collected, ...result.items];
+        setItems(collected);
         setLoadedCount(collected.length);
 
         if (!result.nextCursor) {
@@ -231,32 +253,55 @@ export default function ImageGallery() {
       }
 
       setError(null);
-      setErrorDetails(null);
-      showSuccess(
-        collected.length > 0
-          ? `已加载全部内容，共 ${collected.length} 张`
-          : `已完成全量扫描，共 ${pageCounter} 页`
-      );
+      showSuccess(`已加载全部 ${collected.length} 项`);
     } catch (err) {
-      console.error('加载全部图片失败:', err);
+      console.error('全量加载失败:', err);
       setError(err instanceof Error ? err.message : '网络错误');
-      setErrorDetails(err instanceof Error ? err.message : '未知错误');
     } finally {
       setLoading(false);
       setLoadingAll(false);
     }
   };
 
-  const switchToPagedMode = () => {
+  const handleBrowseModeChange = (nextMode: BrowseMode) => {
+    if (nextMode === browseMode || actionLoading) return;
+    if (nextMode === 'all') {
+      void loadAllItems();
+      return;
+    }
+
     setBrowseMode('page');
     setPageIndex(0);
     setCursorHistory([null]);
     setNextCursor(null);
   };
 
-  const deleteImages = async (keys: string[]) => {
+  const handlePageSizeChange = (nextSize: PageSize) => {
+    if (nextSize === pageSize) return;
+    setPageSize(nextSize);
+    setPageIndex(0);
+    setCursorHistory([null]);
+    setNextCursor(null);
+    try {
+      localStorage.setItem('lf-page-size', String(nextSize));
+    } catch {
+      // Ignore storage access errors
+    }
+  };
+
+  const handleGridColsChange = (nextCols: GridCols) => {
+    if (nextCols === gridCols) return;
+    setGridCols(nextCols);
+    try {
+      localStorage.setItem('lf-grid-cols', String(nextCols));
+    } catch {
+      // Ignore storage access errors
+    }
+  };
+
+  const deleteByKeys = async (keys: string[]) => {
     if (keys.length === 0) {
-      showInfo('请先选择要删除的图片');
+      showInfo('请先选择文件');
       return;
     }
 
@@ -288,53 +333,55 @@ export default function ImageGallery() {
       const failedCount = result.failed?.length || 0;
 
       if (deletedCount > 0) {
-        showSuccess(deletedCount === 1 ? '图片已删除' : `已删除 ${deletedCount} 张图片`);
+        showSuccess(deletedCount === 1 ? '已删除' : `已删除 ${deletedCount} 项`);
+        if (activeItem && result.deleted?.includes(activeItem.key)) {
+          setActiveItem(null);
+        }
       }
 
       if (failedCount > 0) {
         showError(
           failedCount === 1
             ? `删除失败: ${result.failed?.[0].error || '未知错误'}`
-            : `${failedCount} 张图片删除失败`
+            : `${failedCount} 项删除失败`
         );
       }
 
       if (browseMode === 'all') {
-        await loadAllImages();
+        await loadAllItems();
       } else {
-        await loadPage(currentCursor);
+        await loadPage(currentCursor, pageSize);
       }
     } catch (err) {
-      console.error('删除图片失败:', err);
-      showError('删除失败: 网络错误');
+      console.error('删除失败:', err);
+      showError('删除失败');
     } finally {
       setActionLoading(false);
     }
   };
 
-  const deleteImage = async (key: string) => {
-    if (!window.confirm('确定要删除这张图片吗？')) {
+  const deleteSingle = async (key: string) => {
+    if (!window.confirm(`确定删除 ${getDisplayName(key)} ？`)) {
       return;
     }
 
-    await deleteImages([key]);
+    await deleteByKeys([key]);
   };
 
-  const deleteSelectedImages = async () => {
-    if (selectedImages.size === 0) {
-      showInfo('请先选择要删除的图片');
+  const deleteSelected = async () => {
+    if (selectedKeys.size === 0) {
       return;
     }
 
-    if (!window.confirm(`确定要删除选中的 ${selectedImages.size} 张图片吗？`)) {
+    if (!window.confirm(`确定删除选中的 ${selectedKeys.size} 项？`)) {
       return;
     }
 
-    await deleteImages(Array.from(selectedImages));
+    await deleteByKeys(Array.from(selectedKeys));
   };
 
-  const toggleImageSelection = (key: string) => {
-    setSelectedImages((prev) => {
+  const toggleSelection = (key: string) => {
+    setSelectedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
         next.delete(key);
@@ -345,13 +392,13 @@ export default function ImageGallery() {
     });
   };
 
-  const selectAllImages = () => {
-    const visibleKeys = visibleImages.map((image) => image.key);
+  const toggleSelectAll = () => {
+    const visibleKeys = visibleItems.map((item) => item.key);
     if (visibleKeys.length === 0) {
       return;
     }
 
-    setSelectedImages((prev) => {
+    setSelectedKeys((prev) => {
       const next = new Set(prev);
       const shouldClear = visibleKeys.every((key) => next.has(key));
 
@@ -384,40 +431,32 @@ export default function ImageGallery() {
     setPageIndex((prev) => prev + 1);
   };
 
-  const copyToClipboard = async (text: string, label: '链接' | 'Markdown' = '链接') => {
+  const copyToClipboard = async (text: string, label: '链接' | 'Markdown' | 'HTML' = '链接') => {
     try {
       await navigator.clipboard.writeText(text);
-      showSuccess(`已复制${label}`, 1800);
+      showSuccess(`已复制 ${label}`, 1800);
     } catch (copyError) {
       console.error('复制失败:', copyError);
-      showError('复制失败，请手动复制');
+      showError('复制失败');
     }
-  };
-
-  const formatFileSize = (bytes: number): string => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
   };
 
   const handleRefresh = async () => {
     if (browseMode === 'all') {
-      await loadAllImages();
+      await loadAllItems();
       return;
     }
 
-    await loadPage(currentCursor);
+    await loadPage(currentCursor, pageSize);
   };
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
-  const visibleImages = useMemo(() => {
+  const visibleItems = useMemo(() => {
     const filtered = normalizedSearch
-      ? images.filter((image) =>
-          getDisplayName(image.key).toLowerCase().includes(normalizedSearch)
+      ? items.filter((item) =>
+          getDisplayName(item.key).toLowerCase().includes(normalizedSearch)
         )
-      : images;
+      : items;
 
     const sorted = [...filtered];
     sorted.sort((a, b) => {
@@ -425,37 +464,60 @@ export default function ImageGallery() {
       const bTime = Date.parse(b.uploadedAt);
       const safeATime = Number.isNaN(aTime) ? 0 : aTime;
       const safeBTime = Number.isNaN(bTime) ? 0 : bTime;
-      if (sortOrder === 'time-asc') {
-        return safeATime - safeBTime;
-      }
-
-      return safeBTime - safeATime;
+      return sortOrder === 'time-asc' ? safeATime - safeBTime : safeBTime - safeATime;
     });
 
     return sorted;
-  }, [images, normalizedSearch, sortOrder]);
+  }, [items, normalizedSearch, sortOrder]);
+
+  const scopeOptions = useMemo(
+    () => [
+      { value: 'page' as const, label: '分页', disabled: actionLoading },
+      { value: 'all' as const, label: '全部', disabled: actionLoading },
+    ],
+    [actionLoading]
+  );
+
+  const sortOptions = useMemo(
+    () => [
+      { value: 'time-desc' as const, label: '最新' },
+      { value: 'time-asc' as const, label: '最早' },
+    ],
+    []
+  );
+
+  const viewOptions = useMemo(
+    () => [
+      {
+        value: 'grid' as const,
+        label: <GridIcon className="h-3.5 w-3.5" />,
+        title: '网格视图',
+        ariaLabel: '网格视图',
+      },
+      {
+        value: 'list' as const,
+        label: <ListIcon className="h-3.5 w-3.5" />,
+        title: '列表视图',
+        ariaLabel: '列表视图',
+      },
+    ],
+    []
+  );
 
   const isAllSelected =
-    visibleImages.length > 0 &&
-    visibleImages.every((image) => selectedImages.has(image.key));
-  const visibleSelectedCount = visibleImages.filter((image) =>
-    selectedImages.has(image.key)
-  ).length;
-  const hasSearch = normalizedSearch.length > 0;
-  const viewLabel = viewMode === 'grid' ? '网格' : '列表';
-  const browseLabel = browseMode === 'all' ? '全部模式' : `第 ${pageIndex + 1} 页`;
+    visibleItems.length > 0 &&
+    visibleItems.every((item) => selectedKeys.has(item.key));
+  const hasSelection = selectedKeys.size > 0;
+  const isCompactCard = gridCols >= 4;
 
-  if (loading && images.length === 0) {
+  if (loading && items.length === 0) {
     return (
-      <div className="panel panel-light p-10">
-        <div className="flex flex-col items-center justify-center gap-4 py-14 text-center">
-          <div className="h-12 w-12 animate-spin rounded-full border-b-2 border-[var(--accent)]"></div>
-          <div>
-            <p className="font-display text-3xl text-[var(--ink)]">加载中</p>
-            <p className="mt-2 text-sm tracking-[0.16em] text-[var(--muted)]">
-              {loadingAll ? `已加载 ${loadedCount} 张` : '读取当前结果'}
-            </p>
-          </div>
+      <div className="pt-2">
+        <div className="card flex flex-col items-center justify-center gap-3 py-20 text-center">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-[hsl(var(--border))] border-t-[hsl(var(--fg))]" />
+          <p className="font-mono text-[13px] text-[hsl(var(--muted-fg))]">
+            {loadingAll ? `加载中 · ${loadedCount}` : '加载中...'}
+          </p>
         </div>
       </div>
     );
@@ -463,32 +525,17 @@ export default function ImageGallery() {
 
   if (error) {
     return (
-      <div className="panel panel-light border-[rgba(167,96,82,0.18)] p-6 sm:p-7">
-        <div className="flex items-start space-x-4">
-          <div className="mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[rgba(167,96,82,0.12)] text-[var(--danger)]">
-            <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 20 20">
-              <path
-                fillRule="evenodd"
-                d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
-                clipRule="evenodd"
-              />
-            </svg>
-          </div>
-          <div className="flex-1">
-            <h3 className="font-display text-3xl text-[var(--ink)]">加载失败</h3>
-            <p className="mt-3 text-sm leading-7 text-[var(--danger)]">{error}</p>
-            {errorDetails ? (
-              <div className="mt-4 rounded-[14px] border border-[rgba(167,96,82,0.16)] bg-white/60 px-4 py-3 text-sm leading-7 text-[var(--ink-soft)]">
-                {errorDetails}
-              </div>
-            ) : null}
-            <button
-              onClick={() => void handleRefresh()}
-              className="button-danger mt-5"
-            >
-              重新加载
-            </button>
-          </div>
+      <div className="pt-2">
+        <div className="card p-6">
+          <p className="text-[15px] font-bold text-[hsl(var(--fg))]">加载失败</p>
+          <p className="mt-1.5 font-mono text-[13px] text-[hsl(var(--danger))]">{error}</p>
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            className="btn btn-primary mt-4"
+          >
+            重试
+          </button>
         </div>
       </div>
     );
@@ -496,523 +543,529 @@ export default function ImageGallery() {
 
   return (
     <>
-      <div className="space-y-6">
-        <section className="panel panel-light p-5 sm:p-6">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,28rem)] lg:items-start">
-            <div className="min-w-0 space-y-4">
-              <div>
-                <p className="eyebrow text-[var(--muted)]">图库管理</p>
-                <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm text-[var(--ink-soft)]">
-                  <span>当前载入 {loadedCount}</span>
-                  <span>当前显示 {visibleImages.length}</span>
-                  <span>已选中 {selectedImages.size}</span>
-                  <span>{browseLabel}</span>
-                  <span>{viewLabel}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="按文件名搜索..."
-                  className="input-surface w-full px-3 py-2 text-sm"
-                />
-                {hasSearch ? (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="button-secondary px-3 py-2"
-                  >
-                    清空
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="grid gap-2">
-              <div className="rounded-[16px] border border-[var(--line)] bg-[rgba(255,252,247,0.68)] p-2">
-                <div className="mb-2 flex items-center justify-between px-3">
-                  <p className="eyebrow text-[var(--muted)]">读取范围</p>
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">
-                    {browseLabel}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={switchToPagedMode}
-                    disabled={browseMode === 'page' || loading || actionLoading}
-                    className={`${getToggleButtonClass(browseMode === 'page')} disabled:cursor-not-allowed disabled:opacity-40`}
-                  >
-                    分页
-                  </button>
-                  <button
-                    onClick={() => void loadAllImages()}
-                    disabled={loadingAll || actionLoading}
-                    className={`${getToggleButtonClass(browseMode === 'all')} disabled:cursor-not-allowed disabled:opacity-40`}
-                  >
-                    {loadingAll ? `抓取中 ${loadedCount}` : '全部'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="rounded-[16px] border border-[var(--line)] bg-[rgba(255,252,247,0.68)] p-2">
-                  <div className="mb-2 flex items-center justify-between px-3">
-                    <p className="eyebrow text-[var(--muted)]">视图</p>
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">
-                      {viewLabel}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      onClick={() => setViewMode('grid')}
-                      className={getToggleButtonClass(viewMode === 'grid')}
-                    >
-                      网格
-                    </button>
-                    <button
-                      onClick={() => setViewMode('list')}
-                      className={getToggleButtonClass(viewMode === 'list')}
-                    >
-                      列表
-                    </button>
-                  </div>
-                </div>
-
-                <div className="rounded-[16px] border border-[var(--line)] bg-[rgba(255,252,247,0.68)] p-2">
-                  <div className="mb-2 flex items-center justify-between px-3">
-                    <p className="eyebrow text-[var(--muted)]">时间排序</p>
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">
-                      {sortOrder === 'time-desc' ? '最新优先' : '最早优先'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      onClick={() => setSortOrder('time-desc')}
-                      className={getToggleButtonClass(sortOrder === 'time-desc')}
-                    >
-                      新到旧
-                    </button>
-                    <button
-                      onClick={() => setSortOrder('time-asc')}
-                      className={getToggleButtonClass(sortOrder === 'time-asc')}
-                    >
-                      旧到新
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-[16px] border border-[var(--line)] bg-[rgba(255,252,247,0.68)] p-2">
-                <div className="mb-2 flex items-center justify-between px-3">
-                  <p className="eyebrow text-[var(--muted)]">操作</p>
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">
-                    {visibleSelectedCount > 0
-                      ? `当前页已选 ${visibleSelectedCount}`
-                      : '可操作'}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={selectAllImages}
-                    disabled={visibleImages.length === 0 || actionLoading}
-                    className="button-secondary px-4 py-2.5 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isAllSelected ? '取消全选' : '全选可见'}
-                  </button>
-                  <button
-                    onClick={() => void handleRefresh()}
-                    disabled={loading || actionLoading || loadingAll}
-                    className="button-secondary px-4 py-2.5 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    刷新
-                  </button>
-                  <button
-                    onClick={() => void deleteSelectedImages()}
-                    disabled={selectedImages.size === 0 || actionLoading}
-                    className="button-danger px-4 py-2.5 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {actionLoading ? '处理中...' : '删除'}
-                  </button>
-                </div>
-              </div>
-            </div>
+      <div className="space-y-4 pt-2">
+        {/* Primary toolbar with sliding indicators */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[200px] flex-1 sm:max-w-[280px]">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[hsl(var(--faint))]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="搜索文件名"
+              className="input-field w-full pl-9 pr-8"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[hsl(var(--faint))] hover:text-[hsl(var(--fg))]"
+                aria-label="清空搜索"
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
           </div>
-        </section>
 
-        {images.length === 0 ? (
-          <div className="panel panel-light p-12 text-center sm:p-14">
-            <p className="eyebrow text-[var(--muted)]">空图库</p>
-            <p className="mt-4 font-display text-4xl text-[var(--ink)]">这里还没有图片</p>
-            <p className="mt-3 text-sm leading-8 text-[var(--muted)]">
-              先上传一些内容，再回来整理和复制链接。
-            </p>
-            <a
-              href="/"
-              className="button-primary mt-7"
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <SlidingSegmented
+              options={scopeOptions}
+              value={browseMode}
+              onChange={handleBrowseModeChange}
+              ariaLabel="加载范围"
+              equalWidth
+            />
+
+            <SlidingSegmented
+              options={sortOptions}
+              value={sortOrder}
+              onChange={setSortOrder}
+              ariaLabel="排序"
+              equalWidth
+            />
+
+            <SlidingSegmented
+              options={viewOptions}
+              value={viewMode}
+              onChange={setViewMode}
+              ariaLabel="视图"
+              equalWidth
+            />
+
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              disabled={loading || actionLoading || loadingAll}
+              className="btn btn-icon"
+              title="刷新"
+              aria-label="刷新"
             >
-              去上传图片
+              <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Quiet status + density + batch bar */}
+        <div className="flex min-h-[32px] flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px] text-[hsl(var(--muted-fg))]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[12.5px]">
+            <span>
+              {browseMode === 'all' ? '全部' : `第 ${pageIndex + 1} 页`} · {visibleItems.length}
+              {normalizedSearch ? ` / ${items.length}` : ''}
+            </span>
+            {loadingAll ? (
+              <span className="text-[hsl(var(--faint))]">抓取中 {loadedCount}</span>
+            ) : null}
+            {hasSelection ? (
+              <span className="text-[hsl(var(--fg))]">已选 {selectedKeys.size}</span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {browseMode === 'page' ? (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12px] text-[hsl(var(--faint))]">每页</span>
+                <SlidingSegmented
+                  options={PAGE_SIZE_OPTIONS}
+                  value={pageSize}
+                  onChange={handlePageSizeChange}
+                  ariaLabel="每页数量"
+                  size="sm"
+                  equalWidth
+                />
+              </div>
+            ) : null}
+
+            {viewMode === 'grid' ? (
+              <div className="hidden items-center gap-1.5 sm:flex">
+                <span className="text-[12px] text-[hsl(var(--faint))]">列数</span>
+                <SlidingSegmented
+                  options={GRID_COL_OPTIONS}
+                  value={gridCols}
+                  onChange={handleGridColsChange}
+                  ariaLabel="网格列数"
+                  size="sm"
+                  equalWidth
+                />
+              </div>
+            ) : null}
+
+            {visibleItems.length > 0 ? (
+              <button
+                type="button"
+                onClick={toggleSelectAll}
+                disabled={actionLoading}
+                className="btn btn-sm btn-ghost"
+              >
+                {isAllSelected ? '取消全选' : '全选'}
+              </button>
+            ) : null}
+
+            {hasSelection ? (
+              <button
+                type="button"
+                onClick={() => void deleteSelected()}
+                disabled={actionLoading}
+                className="btn btn-sm btn-danger-soft"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+                <span>{actionLoading ? '删除中...' : `删除 (${selectedKeys.size})`}</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Content */}
+        {items.length === 0 ? (
+          <div className="card py-16 text-center">
+            <p className="text-[15px] font-medium text-[hsl(var(--fg))]">暂无文件</p>
+            <a href="/" className="btn btn-primary mt-4">
+              去上传
             </a>
           </div>
-        ) : visibleImages.length === 0 ? (
-          <div className="panel panel-light p-12 text-center sm:p-14">
-            <p className="eyebrow text-[var(--muted)]">无搜索结果</p>
-            <p className="mt-4 font-display text-4xl text-[var(--ink)]">
-              没找到匹配的文件名
-            </p>
-            <p className="mt-3 text-sm leading-8 text-[var(--muted)]">
-              试试其他关键词，或清空搜索。
-            </p>
+        ) : visibleItems.length === 0 ? (
+          <div className="card py-16 text-center">
+            <p className="text-[15px] font-medium text-[hsl(var(--fg))]">无匹配结果</p>
             <button
+              type="button"
               onClick={() => setSearchQuery('')}
-              className="button-secondary mt-7"
+              className="btn mt-4"
             >
               清空搜索
             </button>
           </div>
         ) : viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {visibleImages.map((image, index) => (
-              <article
-                key={image.key}
-                className={`group overflow-hidden rounded-[18px] border bg-[rgba(255,252,247,0.78)] shadow-[0_14px_34px_rgba(32,30,24,0.05)] transition-all duration-300 ${
-                  selectedImages.has(image.key)
-                    ? 'border-[var(--accent)] shadow-[0_12px_32px_rgba(86,109,90,0.1)]'
-                    : 'border-[var(--line)] hover:border-[var(--line-strong)] hover:shadow-[0_16px_36px_rgba(32,30,24,0.08)]'
-                }`}
-              >
-                <div className="relative overflow-hidden bg-[var(--surface)]">
-                  <button
-                    type="button"
-                    onClick={() => setActiveImage(image)}
-                    className="block aspect-[5/4] w-full"
-                  >
-                    <img
-                      src={image.url}
-                      alt={getDisplayName(image.key)}
-                      className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.03]"
-                      loading="lazy"
-                    />
-                  </button>
-                  <div className="absolute left-4 top-4 flex h-9 w-9 items-center justify-center rounded-[12px] border border-[var(--line)] bg-[rgba(255,252,247,0.9)] backdrop-blur">
-                    <input
-                      type="checkbox"
-                      checked={selectedImages.has(image.key)}
-                      onChange={() => toggleImageSelection(image.key)}
-                      className="h-4 w-4 rounded border-[var(--line-strong)] bg-[var(--paper)] text-[var(--accent)] focus:ring-[rgba(86,109,90,0.24)]"
-                    />
-                  </div>
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgba(24,28,24,0.84)] via-[rgba(24,28,24,0.36)] to-transparent px-4 pb-4 pt-12">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[rgba(252,248,241,0.72)]">
-                        第 {String(index + 1).padStart(2, '0')} 张  /  {getMimeLabel(image.mimeType)}
-                      </p>
-                      <h3
-                        title={getDisplayName(image.key)}
-                        className="mt-2 truncate text-[1.08rem] font-medium text-[var(--paper-strong)]"
-                      >
-                        {getDisplayStem(image.key)}
-                      </h3>
-                    </div>
-                  </div>
-                </div>
+          <div className={`grid w-full gap-4 ${GRID_COL_CLASSES[gridCols]}`}>
+            {visibleItems.map((item) => {
+              const selected = selectedKeys.has(item.key);
+              const isVideo = isVideoAsset(item);
+              const fileName = getDisplayName(item.key);
+              const formatLabel = getFormatLabel(item);
+              const embed = getEmbedSnippet(item.url, item.mimeType, item.key);
 
-                <div className="grid gap-4 p-4">
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-[12px] text-[var(--muted)]" title={getDisplayName(image.key)}>
-                      {getDisplayName(image.key)}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3 border-t border-[var(--line)] pt-4 text-sm text-[var(--ink-soft)]">
-                    <div className="min-w-0">
-                      <p className="eyebrow text-[var(--muted)]">大小</p>
-                      <p className="mt-2 font-medium text-[var(--ink)]">
-                        {formatFileSize(image.size)}
-                      </p>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="eyebrow text-[var(--muted)]">日期</p>
-                      <p className="mt-2 font-medium text-[var(--ink)]">
-                        {formatShortDate(image.uploadedAt)}
-                      </p>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="eyebrow text-[var(--muted)]">格式</p>
-                      <p className="mt-2 truncate font-medium text-[var(--ink)]">
-                        {getFileExtension(image.key) || getMimeLabel(image.mimeType)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-[1fr_0.78fr_0.84fr] gap-2">
-                    <button
-                      onClick={() => void copyToClipboard(image.url, '链接')}
-                      className={getActionButtonClass('secondary')}
-                    >
-                      复制
-                    </button>
-                    <button
-                      onClick={() => void copyToClipboard(`![Image](${image.url})`, 'Markdown')}
-                      className={getActionButtonClass('ghost')}
-                      title="复制 Markdown"
-                    >
-                      Markdown
-                    </button>
-                    <button
-                      onClick={() => void deleteImage(image.key)}
-                      className={getActionButtonClass('danger')}
-                    >
-                      删除
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="panel panel-light overflow-hidden p-3 sm:p-4">
-            <div className="flex flex-col gap-3 border-b border-[var(--line)] px-2 pb-4 sm:flex-row sm:items-center sm:justify-between">
-              <label className="flex items-center gap-3 text-sm text-[var(--ink-soft)]">
-                <input
-                  type="checkbox"
-                  checked={isAllSelected}
-                  onChange={selectAllImages}
-                  className="h-4 w-4 rounded border-[var(--line-strong)] bg-[var(--paper)] text-[var(--accent)] focus:ring-[rgba(241,91,42,0.3)]"
-                />
-                <span>全选当前结果</span>
-              </label>
-              <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">
-                共 {visibleImages.length} 项
-              </div>
-            </div>
-
-            <div className="mt-3 space-y-3">
-              {visibleImages.map((image, index) => (
+              return (
                 <article
-                  key={image.key}
-                  className={`rounded-[16px] border bg-[rgba(255,252,247,0.72)] p-4 transition-all duration-300 ${
-                    selectedImages.has(image.key)
-                      ? 'border-[var(--accent)] shadow-[0_12px_28px_rgba(86,109,90,0.08)]'
-                      : 'border-[var(--line)] hover:border-[var(--line-strong)]'
+                  key={item.key}
+                  className={`card group overflow-hidden transition-colors ${
+                    selected
+                      ? 'border-[hsl(var(--fg))] ring-1 ring-[hsl(var(--fg))]'
+                      : 'hover:border-[hsl(var(--border-strong))]'
                   }`}
                 >
-                  <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(16rem,0.9fr)_auto] xl:items-center">
-                    <div className="flex min-w-0 items-center gap-4">
+                  <div className="relative aspect-[16/10] overflow-hidden bg-[hsl(var(--secondary))]">
+                    <button
+                      type="button"
+                      onClick={() => setActiveItem(item)}
+                      className="block h-full w-full cursor-zoom-in text-left"
+                    >
+                      {isVideo ? (
+                        <video
+                          src={item.url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={item.url}
+                          alt={fileName}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                        />
+                      )}
+                    </button>
+
+                    <label
+                      className={`absolute left-2.5 top-2.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.92)] backdrop-blur transition-opacity ${
+                        selected || hasSelection
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
                       <input
                         type="checkbox"
-                        checked={selectedImages.has(image.key)}
-                        onChange={() => toggleImageSelection(image.key)}
-                        className="h-4 w-4 shrink-0 rounded border-[var(--line-strong)] bg-[var(--paper)] text-[var(--accent)] focus:ring-[rgba(241,91,42,0.3)]"
+                        checked={selected}
+                        onChange={() => toggleSelection(item.key)}
+                        className="check-mono"
+                        aria-label={`选择 ${fileName}`}
                       />
-                      <button type="button" onClick={() => setActiveImage(image)} className="shrink-0">
-                        <img
-                          src={image.url}
-                          alt={getDisplayName(image.key)}
-                          className="h-20 w-20 rounded-[14px] object-cover"
-                          loading="lazy"
-                        />
-                      </button>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-                          <span>第 {String(index + 1).padStart(2, '0')} 张</span>
-                          <span className="h-px w-4 bg-[var(--line)]" />
-                          <span>{getMimeLabel(image.mimeType)}</span>
-                        </div>
-                        <h3
-                          title={getDisplayName(image.key)}
-                          className="mt-2 truncate font-display text-[1.22rem] leading-tight text-[var(--ink)]"
-                        >
-                          {getDisplayStem(image.key)}
-                        </h3>
-                        <p className="mt-2 truncate font-mono text-[12px] text-[var(--muted)]" title={getDisplayName(image.key)}>
-                          {getDisplayName(image.key)}
-                        </p>
-                      </div>
-                    </div>
+                    </label>
 
-                    <div className="grid gap-4 sm:grid-cols-3 xl:gap-5">
-                      <div className="min-w-0">
-                        <p className="eyebrow text-[var(--muted)]">大小</p>
-                        <p className="mt-2 text-sm font-medium text-[var(--ink)]">
-                          {formatFileSize(image.size)}
-                        </p>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="eyebrow text-[var(--muted)]">日期</p>
-                        <p className="mt-2 text-sm font-medium text-[var(--ink)]">
-                          {formatShortDate(image.uploadedAt)}
-                        </p>
-                        <p className="mt-1 text-[12px] text-[var(--muted)]">
-                          {formatClockTime(image.uploadedAt)}
-                        </p>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="eyebrow text-[var(--muted)]">格式</p>
-                        <p className="mt-2 text-sm font-medium text-[var(--ink)]">
-                          {getFileExtension(image.key) || getMimeLabel(image.mimeType)}
-                        </p>
-                      </div>
-                    </div>
+                    {isVideo ? (
+                      <span className="pointer-events-none absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.9)] px-2 py-0.5 font-mono text-[11px] font-medium text-[hsl(var(--fg))] backdrop-blur">
+                        <VideoIcon className="h-3 w-3" />
+                        <span>{formatLabel}</span>
+                      </span>
+                    ) : null}
+                  </div>
 
-                    <div className="grid grid-cols-3 gap-2 xl:w-[13.5rem]">
+                  <div className={isCompactCard ? 'p-2.5' : 'p-3.5'}>
+                    <p
+                      className={`truncate font-mono font-medium text-[hsl(var(--fg))] ${
+                        isCompactCard ? 'text-[12px]' : 'text-[13px]'
+                      }`}
+                      title={fileName}
+                    >
+                      {fileName}
+                    </p>
+                    <p
+                      className={`mt-1 truncate font-mono text-[hsl(var(--faint))] ${
+                        isCompactCard ? 'text-[11px]' : 'text-[11.5px]'
+                      }`}
+                    >
+                      {formatFileSize(item.size)} · {formatShortDate(item.uploadedAt)}
+                      {!isCompactCard ? ` · ${formatLabel}` : ''}
+                    </p>
+
+                    <div className={`flex items-center gap-1.5 ${isCompactCard ? 'mt-2' : 'mt-3'}`}>
                       <button
-                        onClick={() => void copyToClipboard(image.url, '链接')}
-                        className={getActionButtonClass('secondary')}
+                        type="button"
+                        onClick={() => void copyToClipboard(item.url, '链接')}
+                        className={`btn flex-1 ${isCompactCard ? 'btn-xs px-1.5' : 'btn-sm'}`}
                       >
-                        复制
+                        {!isCompactCard ? <CopyIcon className="h-3.5 w-3.5" /> : null}
+                        <span>链接</span>
                       </button>
                       <button
-                        onClick={() => void copyToClipboard(`![Image](${image.url})`, 'Markdown')}
-                        className={getActionButtonClass('ghost')}
-                        title="复制 Markdown"
+                        type="button"
+                        onClick={() => void copyToClipboard(embed.text, embed.label)}
+                        className={`btn flex-1 ${isCompactCard ? 'btn-xs px-1.5' : 'btn-sm'}`}
                       >
-                        Markdown
+                        {!isCompactCard ? <CodeIcon className="h-3.5 w-3.5" /> : null}
+                        <span>{embed.shortLabel}</span>
                       </button>
                       <button
-                        onClick={() => void deleteImage(image.key)}
-                        className={getActionButtonClass('danger')}
+                        type="button"
+                        onClick={() => void deleteSingle(item.key)}
+                        className={`btn btn-ghost text-[hsl(var(--muted-fg))] hover:bg-[hsl(var(--danger-bg))] hover:text-[hsl(var(--danger))] ${
+                          isCompactCard ? 'btn-icon-xs' : 'btn-icon-sm'
+                        }`}
+                        title="删除"
+                        aria-label={`删除 ${fileName}`}
                       >
-                        删除
+                        <TrashIcon className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
                 </article>
-              ))}
-            </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="card w-full divide-y divide-[hsl(var(--border))] overflow-hidden">
+            {visibleItems.map((item) => {
+              const selected = selectedKeys.has(item.key);
+              const isVideo = isVideoAsset(item);
+              const fileName = getDisplayName(item.key);
+              const formatLabel = getFormatLabel(item);
+              const embed = getEmbedSnippet(item.url, item.mimeType, item.key);
+
+              return (
+                <article
+                  key={item.key}
+                  className={`flex flex-wrap items-center gap-3 px-4 py-3 sm:flex-nowrap ${
+                    selected ? 'bg-[hsl(var(--secondary)/0.7)]' : ''
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    onChange={() => toggleSelection(item.key)}
+                    className="check-mono shrink-0"
+                    aria-label={`选择 ${fileName}`}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveItem(item)}
+                    className="relative h-11 w-11 shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--secondary))]"
+                  >
+                    {isVideo ? (
+                      <>
+                        <video
+                          src={item.url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="h-full w-full object-cover"
+                        />
+                        <span className="absolute bottom-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded bg-[hsl(var(--fg)/0.8)] text-[hsl(var(--bg))]">
+                          <VideoIcon className="h-2.5 w-2.5" />
+                        </span>
+                      </>
+                    ) : (
+                      <img
+                        src={item.url}
+                        alt={fileName}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveItem(item)}
+                      className="block max-w-full truncate text-left font-mono text-[13px] font-medium text-[hsl(var(--fg))] hover:underline"
+                      title={fileName}
+                    >
+                      {fileName}
+                    </button>
+                    <p className="mt-0.5 font-mono text-[11.5px] text-[hsl(var(--faint))] sm:hidden">
+                      {formatFileSize(item.size)} · {formatShortDate(item.uploadedAt)} · {formatLabel}
+                    </p>
+                  </div>
+
+                  <span className="hidden w-20 shrink-0 text-right font-mono text-[12.5px] text-[hsl(var(--muted-fg))] sm:block">
+                    {formatFileSize(item.size)}
+                  </span>
+                  <span className="hidden w-24 shrink-0 text-right font-mono text-[12.5px] text-[hsl(var(--faint))] md:block">
+                    {formatShortDate(item.uploadedAt)}
+                  </span>
+                  <span className="hidden w-14 shrink-0 text-center font-mono text-[11px] text-[hsl(var(--muted-fg))] lg:block">
+                    {formatLabel}
+                  </span>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(item.url, '链接')}
+                      className="btn btn-sm w-[54px] px-0"
+                    >
+                      链接
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(embed.text, embed.label)}
+                      className="btn btn-sm w-[68px] px-0"
+                    >
+                      {embed.shortLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteSingle(item.key)}
+                      className="btn btn-icon-sm btn-ghost text-[hsl(var(--muted-fg))] hover:bg-[hsl(var(--danger-bg))] hover:text-[hsl(var(--danger))]"
+                      title="删除"
+                      aria-label={`删除 ${fileName}`}
+                    >
+                      <TrashIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
 
-        {browseMode === 'page' && images.length > 0 ? (
-          <div className="panel panel-light p-5 sm:p-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="eyebrow text-[var(--muted)]">分页浏览</p>
-                <p className="mt-2 text-sm leading-7 text-[var(--ink-soft)]">
-                  第 {pageIndex + 1} 页，当前显示 {visibleImages.length} / {images.length} 张
-                  {nextCursor ? '，后面还有更多' : '，已经到尾页'}
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={goToPreviousPage}
-                  disabled={pageIndex === 0 || loading}
-                  className="button-secondary disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  上一页
-                </button>
-                <div className="status-pill bg-[var(--ink)] text-[var(--paper-strong)]">
-                  {pageIndex + 1}
-                </div>
-                <button
-                  onClick={goToNextPage}
-                  disabled={!nextCursor || loading}
-                  className="button-secondary disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  下一页
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {browseMode === 'all' && images.length > 0 ? (
-          <div className="panel panel-muted p-5 sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="eyebrow text-[var(--muted)]">全量读取完成</p>
-                <p className="mt-2 text-sm leading-7 text-[var(--ink-soft)]">
-                  已加载 {images.length} 张，当前显示 {visibleImages.length} 张。
-                </p>
-              </div>
-              <div className="status-pill text-[var(--ink-soft)]">
-                当前为全量模式
-              </div>
-            </div>
+        {/* Minimal pagination */}
+        {browseMode === 'page' && items.length > 0 && (pageIndex > 0 || nextCursor) ? (
+          <div className="flex items-center justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={goToPreviousPage}
+              disabled={pageIndex === 0 || loading}
+              className="btn btn-sm"
+            >
+              <ChevronLeftIcon className="h-3.5 w-3.5" />
+              <span>上一页</span>
+            </button>
+            <span className="px-2 font-mono text-[12.5px] text-[hsl(var(--muted-fg))]">
+              {pageIndex + 1}
+            </span>
+            <button
+              type="button"
+              onClick={goToNextPage}
+              disabled={!nextCursor || loading}
+              className="btn btn-sm"
+            >
+              <span>下一页</span>
+              <ChevronRightIcon className="h-3.5 w-3.5" />
+            </button>
           </div>
         ) : null}
 
         <ToastManager toasts={toasts} removeToast={removeToast} />
       </div>
 
-      {activeImage ? (
+      {/* Monochrome Lightbox */}
+      {activeItem ? (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-[rgba(24,30,24,0.7)] px-4 py-8 backdrop-blur-sm"
-          onClick={() => setActiveImage(null)}
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm sm:p-6"
+          onClick={() => setActiveItem(null)}
         >
           <div
-            className="grid max-h-full w-full max-w-6xl gap-0 overflow-hidden rounded-[20px] border border-[var(--line)] bg-[var(--paper-strong)] shadow-[0_40px_110px_rgba(24,30,24,0.18)] lg:grid-cols-[1.25fr_0.75fr]"
+            className="card grid max-h-[90vh] w-full max-w-5xl overflow-hidden lg:grid-cols-[minmax(0,1fr)_300px]"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex min-h-[320px] items-center justify-center bg-[linear-gradient(180deg,rgba(244,240,232,0.96),rgba(233,228,218,0.9))] p-6">
-              <img
-                src={activeImage.url}
-                alt={getDisplayName(activeImage.key)}
-                className="max-h-[72vh] w-auto max-w-full rounded-[16px] object-contain shadow-[0_26px_80px_rgba(24,30,24,0.14)]"
-              />
+            <div className="flex min-h-[280px] items-center justify-center bg-[hsl(var(--secondary))] p-4 sm:p-6">
+              {isVideoAsset(activeItem) ? (
+                <video
+                  src={activeItem.url}
+                  controls
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="max-h-[74vh] w-full rounded-lg bg-black"
+                />
+              ) : (
+                <img
+                  src={activeItem.url}
+                  alt={getDisplayName(activeItem.key)}
+                  className="max-h-[74vh] w-auto max-w-full rounded-lg object-contain"
+                />
+              )}
             </div>
-            <aside className="flex flex-col justify-between gap-6 border-t border-[var(--line)] bg-[rgba(248,245,239,0.88)] p-6 text-[var(--ink)] lg:border-l lg:border-t-0">
-              <div>
-                <div className="flex items-center justify-between gap-4">
-                  <p className="eyebrow text-[var(--muted)]">当前图片</p>
+
+            <aside className="flex flex-col justify-between gap-6 border-t border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 lg:border-l lg:border-t-0">
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-[11.5px] uppercase tracking-[0.08em] text-[hsl(var(--faint))]">
+                    {getFormatLabel(activeItem)}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setActiveImage(null)}
-                    className="button-ghost px-4 py-3"
+                    onClick={() => setActiveItem(null)}
+                    className="btn btn-icon-sm btn-ghost"
+                    aria-label="关闭预览"
                   >
-                    关闭
+                    <CloseIcon className="h-4 w-4" />
                   </button>
                 </div>
-                <h3 className="mt-5 break-words font-display text-4xl leading-tight text-[var(--ink)]">
-                  {getDisplayName(activeImage.key)}
+
+                <h3 className="mt-3 break-all font-mono text-[14px] font-semibold leading-snug text-[hsl(var(--fg))]">
+                  {getDisplayName(activeItem.key)}
                 </h3>
-                <p className="mt-4 break-all text-sm leading-7 text-[var(--ink-soft)]">
-                  {activeImage.key}
-                </p>
+
+                <dl className="mt-5 space-y-2.5 border-t border-[hsl(var(--border))] pt-4 text-[13px]">
+                  <div className="flex items-center justify-between gap-4">
+                    <dt className="text-[hsl(var(--muted-fg))]">大小</dt>
+                    <dd className="font-mono text-[hsl(var(--fg))]">
+                      {formatFileSize(activeItem.size)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <dt className="text-[hsl(var(--muted-fg))]">类型</dt>
+                    <dd className="font-mono text-[hsl(var(--fg))]">{activeItem.mimeType}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <dt className="text-[hsl(var(--muted-fg))]">时间</dt>
+                    <dd className="font-mono text-[hsl(var(--fg))]">
+                      {formatDateTime(activeItem.uploadedAt)}
+                    </dd>
+                  </div>
+                </dl>
               </div>
 
-              <div className="grid gap-4">
-                <div className="rounded-[14px] border border-[var(--line)] bg-[rgba(255,255,255,0.54)] p-4">
-                  <p className="eyebrow text-[var(--muted)]">文件信息</p>
-                  <div className="mt-4 space-y-3 text-sm text-[var(--ink-soft)]">
-                    <div className="flex justify-between gap-4">
-                      <span>文件大小</span>
-                      <span>{formatFileSize(activeImage.size)}</span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span>类型</span>
-                      <span>{activeImage.mimeType}</span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span>上传时间</span>
-                      <span>{formatDateTime(activeImage.uploadedAt)}</span>
+              {(() => {
+                const embed = getEmbedSnippet(
+                  activeItem.url,
+                  activeItem.mimeType,
+                  activeItem.key
+                );
+                return (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(activeItem.url, '链接')}
+                      className="btn btn-primary w-full"
+                    >
+                      <CopyIcon className="h-4 w-4" />
+                      <span>复制链接</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(embed.text, embed.label)}
+                      className="btn w-full"
+                    >
+                      <CodeIcon className="h-4 w-4" />
+                      <span>复制 {embed.shortLabel}</span>
+                    </button>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <a
+                        href={activeItem.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-sm"
+                      >
+                        <ExternalLinkIcon className="h-3.5 w-3.5" />
+                        <span>原文件</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void deleteSingle(activeItem.key)}
+                        className="btn btn-sm btn-danger-soft"
+                      >
+                        <TrashIcon className="h-3.5 w-3.5" />
+                        <span>删除</span>
+                      </button>
                     </div>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    onClick={() => void copyToClipboard(activeImage.url, '链接')}
-                    className={getActionButtonClass('secondary')}
-                  >
-                    复制
-                  </button>
-                  <button
-                    onClick={() => void copyToClipboard(`![Image](${activeImage.url})`, 'Markdown')}
-                    className={getActionButtonClass('ghost')}
-                    title="复制 Markdown"
-                  >
-                    Markdown
-                  </button>
-                  <button
-                    onClick={() => void deleteImage(activeImage.key)}
-                    className={getActionButtonClass('danger')}
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
+                );
+              })()}
             </aside>
           </div>
         </div>

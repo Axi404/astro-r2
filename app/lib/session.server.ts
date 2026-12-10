@@ -1,6 +1,7 @@
 import { createCookieSessionStorage, redirect } from 'react-router';
 
 import { getLoginPath, sanitizeNextPath } from './auth';
+import { isDemoMode } from './demo.server';
 
 export const SESSION_COOKIE_NAME = 'auth-token';
 export const SESSION_DURATION_SECONDS = 24 * 60 * 60;
@@ -50,6 +51,9 @@ export async function destroyAuthenticatedSession(request: Request) {
 }
 
 export async function isAuthenticated(request: Request) {
+  if (isDemoMode()) {
+    return true;
+  }
   const session = await getSession(request);
   return session.get('authenticated') === true;
 }
@@ -81,6 +85,9 @@ export async function ensureAuthenticatedApiRequest(request: Request) {
 }
 
 export function verifyPassword(password: string) {
+  if (isDemoMode()) {
+    return Boolean(password.trim());
+  }
   return password === getAdminPassword();
 }
 

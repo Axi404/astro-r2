@@ -1,5 +1,6 @@
 import type { Route } from './+types/api.auth.login';
 
+import { isDemoMode } from '~/lib/demo.server';
 import { commitAuthenticatedSession, getSafeNextPath, verifyPassword } from '~/lib/session.server';
 
 export async function action({ request }: Route.ActionArgs) {
@@ -32,19 +33,20 @@ export async function action({ request }: Route.ActionArgs) {
       );
     }
 
-    const cookie = await commitAuthenticatedSession();
+    const headers: Record<string, string> = {
+      'Cache-Control': 'no-store',
+    };
+
+    if (!isDemoMode()) {
+      headers['Set-Cookie'] = await commitAuthenticatedSession();
+    }
 
     return Response.json(
       {
         success: true,
         redirectTo: nextPath,
       },
-      {
-        headers: {
-          'Cache-Control': 'no-store',
-          'Set-Cookie': cookie,
-        },
-      }
+      { headers }
     );
   } catch (error) {
     console.error('Login error:', error);

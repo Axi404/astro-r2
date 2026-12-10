@@ -1,5 +1,6 @@
 import type { Route } from './+types/api.images';
 
+import { deleteDemoImages, isDemoMode, listDemoImages } from '~/lib/demo.server';
 import { parseDeleteKeys, parseImageListQuery } from '~/lib/images-api';
 import { deleteImages, listImages } from '~/lib/r2.server';
 import { ensureAuthenticatedApiRequest } from '~/lib/session.server';
@@ -12,7 +13,9 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   try {
     const { limit, cursor, prefix } = parseImageListQuery(new URL(request.url));
-    const result = await listImages(prefix, limit, cursor);
+    const result = isDemoMode()
+      ? listDemoImages(prefix, limit, cursor)
+      : await listImages(prefix, limit, cursor);
 
     return Response.json(
       {
@@ -74,7 +77,7 @@ export async function action({ request }: Route.ActionArgs) {
       );
     }
 
-    const result = await deleteImages(keys);
+    const result = isDemoMode() ? deleteDemoImages(keys) : await deleteImages(keys);
 
     return Response.json(
       {

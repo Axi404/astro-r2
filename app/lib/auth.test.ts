@@ -1,6 +1,6 @@
-import { describe, it } from 'bun:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getLoginPath, sanitizeNextPath } from './auth';
+import { getLoginPath, sanitizeNextPath } from './auth.ts';
 
 describe('sanitizeNextPath', () => {
   it('keeps safe relative paths', () => {

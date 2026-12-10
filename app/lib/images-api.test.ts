@@ -1,11 +1,11 @@
-import { describe, it } from 'bun:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_IMAGE_PAGE_SIZE,
   clampImageListLimit,
   parseDeleteKeys,
   parseImageListQuery,
-} from './images-api';
+} from './images-api.ts';
 
 describe('parseImageListQuery', () => {
   it('uses defaults when params are missing', () => {

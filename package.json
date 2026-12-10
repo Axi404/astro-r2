@@ -3,14 +3,15 @@
   "private": true,
   "type": "module",
   "version": "0.0.1",
+  "packageManager": "pnpm@11.5.2",
   "scripts": {
     "dev": "react-router dev",
     "start": "react-router dev",
     "build": "react-router build",
-    "preview": "bun run build && vite preview",
+    "preview": "pnpm run build && vite preview",
     "check": "react-router typegen && tsc -b",
-    "test": "bun test",
-    "verify": "bun run test && bun run check && bun run build"
+    "test": "node --test app/lib/*.test.ts",
+    "verify": "pnpm run test && pnpm run check && pnpm run build"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.864.0",

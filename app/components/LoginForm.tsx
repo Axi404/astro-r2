@@ -50,14 +50,16 @@ export default function LoginForm({ nextPath = '/' }: LoginFormProps) {
   };
 
   return (
-    <div className="mx-auto max-w-md py-6">
-      <section className="panel panel-light px-6 py-7 sm:px-7">
-        <h2 className="text-lg font-semibold text-[var(--ink)]">管理员登录</h2>
-        <p className="mt-1 text-sm text-[var(--ink-soft)]">输入密码后继续</p>
+    <div className="mx-auto max-w-[360px] pt-16 sm:pt-24">
+      <section className="card p-6 sm:p-7">
+        <h1 className="text-lg font-bold tracking-[-0.01em] text-[hsl(var(--fg))]">登录</h1>
 
         <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
-          <div className="space-y-2">
-            <label htmlFor="password" className="text-sm font-medium text-[var(--ink)]">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="password"
+              className="block text-[13px] font-medium text-[hsl(var(--muted-fg))]"
+            >
               密码
             </label>
             <input
@@ -65,8 +67,8 @@ export default function LoginForm({ nextPath = '/' }: LoginFormProps) {
               name="password"
               type="password"
               required
-              className="input-surface block w-full px-4 py-3 text-sm placeholder:text-[var(--muted-soft)]"
-              placeholder="请输入管理员密码"
+              className="input-field block w-full px-3"
+              placeholder="管理员密码"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               disabled={loading}
@@ -75,17 +77,13 @@ export default function LoginForm({ nextPath = '/' }: LoginFormProps) {
           </div>
 
           {error ? (
-            <div className="rounded-lg border border-[rgba(220,38,38,0.24)] bg-[rgba(254,242,242,0.9)] px-3 py-2 text-sm text-[var(--danger)]">
+            <div className="rounded-lg border border-[hsl(var(--danger-border))] bg-[hsl(var(--danger-bg))] px-3 py-2 text-[13px] text-[hsl(var(--danger))]">
               {error}
             </div>
           ) : null}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="button-primary w-full disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {loading ? '登录中...' : '登录'}
+          <button type="submit" disabled={loading} className="btn btn-primary w-full">
+            {loading ? '验证中...' : '进入'}
           </button>
         </form>
       </section>

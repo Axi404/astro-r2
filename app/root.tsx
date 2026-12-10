@@ -11,28 +11,39 @@ import {
 import type { Route } from './+types/root';
 import './app.css';
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('lf-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`;
+
 export const links: Route.LinksFunction = () => [
-  { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-  { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossOrigin: 'anonymous' },
   {
-    rel: 'stylesheet',
-    href: 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;600;700;800&family=Noto+Serif+SC:wght@500;600;700;900&display=swap',
+    rel: 'preload',
+    href: '/fonts/adventor-todo-regular.woff2',
+    as: 'font',
+    type: 'font/woff2',
+    crossOrigin: 'anonymous',
+  },
+  {
+    rel: 'preload',
+    href: '/fonts/adventor-todo-bold.woff2',
+    as: 'font',
+    type: 'font/woff2',
+    crossOrigin: 'anonymous',
   },
   { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
 ];
 
 export const meta: Route.MetaFunction = () => [
-  { title: 'Lightframe Archive' },
-  { name: 'description', content: 'A React Router image host built for fast uploads and careful archive work.' },
-  { name: 'theme-color', content: '#ede2d3' },
+  { title: 'Lightframe' },
+  { name: 'description', content: 'Minimal private R2 media host.' },
+  { name: 'theme-color', content: '#fafbfd' },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <Meta />
         <Links />
       </head>
@@ -63,13 +74,15 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   }
 
   return (
-    <main className="mx-auto max-w-[920px] px-4 py-16 sm:px-6 lg:px-8">
-      <div className="panel panel-light p-8 sm:p-10">
-        <p className="eyebrow text-[var(--muted)]">Application Error</p>
-        <h1 className="mt-4 font-display text-5xl text-[var(--ink)]">{message}</h1>
-        <p className="mt-4 text-base leading-8 text-[var(--ink-soft)]">{details}</p>
+    <main className="mx-auto max-w-[720px] px-6 py-20">
+      <div className="card p-8">
+        <p className="font-mono text-xs uppercase tracking-[0.14em] text-[hsl(var(--faint))]">
+          Error
+        </p>
+        <h1 className="mt-3 text-2xl font-bold text-[hsl(var(--fg))]">{message}</h1>
+        <p className="mt-2 text-sm text-[hsl(var(--muted-fg))]">{details}</p>
         {stack ? (
-          <pre className="mt-6 overflow-x-auto rounded-[16px] border border-[var(--line)] bg-[rgba(255,255,255,0.62)] p-4 text-sm text-[var(--ink-soft)]">
+          <pre className="mt-5 overflow-x-auto rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-4 text-xs text-[hsl(var(--muted-fg))]">
             <code>{stack}</code>
           </pre>
         ) : null}

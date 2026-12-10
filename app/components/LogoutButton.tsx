@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { LogoutIcon } from './Icons';
+
 export default function LogoutButton() {
   const [loading, setLoading] = useState(false);
 
@@ -22,9 +24,11 @@ export default function LogoutButton() {
       type="button"
       onClick={handleLogout}
       disabled={loading}
-      className="button-ghost px-4 py-3 disabled:cursor-not-allowed disabled:opacity-60"
+      className="btn btn-ghost px-2.5 text-[hsl(var(--muted-fg))]"
+      title="退出登录"
     >
-      {loading ? '退出中...' : '退出登录'}
+      <LogoutIcon className="h-4 w-4" />
+      <span className="hidden sm:inline">{loading ? '退出中' : '退出'}</span>
     </button>
   );
 }
